@@ -39,4 +39,5 @@ below.
     compute with pure Rust code (the `libm` crate; `metallic` for `exp`) instead of the platform's
     C library, so the same input gives the same bits on every platform. CPython uses the platform
     library, so Monty can differ from it in the last digits: `10 ** -5` is `9.999999999999999e-06`
-    in Monty and `1e-05` in CPython.
+    in Monty and `1e-05` in CPython. That one is `libm`'s `pow`, kept for performance: a more
+    accurate pure Rust `pow` made loops built on `**` much slower.
