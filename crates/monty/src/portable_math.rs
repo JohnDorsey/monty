@@ -121,6 +121,10 @@ pub(crate) fn log10(x: f64) -> f64 {
 }
 
 /// `base` raised to `exponent`, with the special cases of C99 `pow`.
+///
+/// `libm`'s, for performance, although it prints `10 ** -5` as `9.999999999999999e-06`. `metallic::pow`
+/// gets that right but made loops built on `**` 26 to 116 percent slower: `libm` answers the exponents 2
+/// and 0.5 with `x * x` and `sqrt`, and `metallic` took as long for them as for any other.
 pub(crate) fn powf(base: f64, exponent: f64) -> f64 {
     libm::pow(base, exponent)
 }

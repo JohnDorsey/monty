@@ -45,6 +45,26 @@ It is pinned exactly (`=0.3.2`). Taking it changed the last bit of one pinned va
 with seed 12345; any seeded distribution or complex power that calls `exp` can differ in its last digits from before.
 Its results on wasm32 and on 32-bit targets have not been compared.
 
+### `pow` stays `libm`'s, for performance (decided 2026-11-30)
+
+`math.pow` and `**` on floats use `libm::pow`. It gives `10 ** -5` as `9.999999999999999e-06` (also -11, -17, -20, -21),
+where CPython says `1e-05`; `metallic::pow` is right at every exponent from -1 to -22. **We keep `libm` only because of
+speed.** Results are the same on every platform either way.
+
+Extra time per loop pass with `metallic::pow` (2026-11-28; Windows release build, loop inside a function, median of 24
+alternating rounds):
+
+| loop body                     | `portable-float-math` | `deterministic-math` |
+|-------------------------------|-----------------------|----------------------|
+| `x ** y`, `x ** 1.5`          | 26 to 28%             | 29%                  |
+| `10.0 ** -k`, `1.05 ** n`     | 31 to 36%             | 33 to 35%            |
+| `x ** 2`, `x ** 0.5`          | 56 to 61%             | 58 to 59%            |
+| `(x ** 2 + y ** 2) ** 0.5`    | 116%                  | 112%                 |
+
+`libm` answers the exponents 2 and 0.5 with `x * x` and `sqrt`; `metallic` took as long for them as for any other.
+An alternative not built or timed: `libm` for the exponents -1, 1, 2 and 0.5, where its shortcuts are already exactly
+rounded, and `metallic` for the rest. It would fix `10 ** -5` and leave other exponents about as much slower as above.
+
 ## Second change: a deterministic step budget (phases 0 to 3 of the plan)
 
 A time limit cuts a script off at a different instruction on a slow machine than on a fast one. A **step budget** counts
@@ -342,8 +362,7 @@ still used wire protocol 9, so ours stays 11. What the merge needed and showed:
   closest-rounded answer: it differs from the platform libraries in the last place on many inputs (for example `atanh` on
   about 39 percent of random inputs against the Windows UCRT). That is the price of one answer everywhere. A `libm`
   upgrade can change last digits, so the embedding project should pin it (`metallic` is pinned here).
-- `10 ** -5` is `9.999999999999999e-06` here and `1e-05` in CPython (also -11, -17, -20, -21): it is `libm::pow`.
-  `metallic::pow` gets these right but takes about 105 ns a call against 27. Not changed (open, 2026-11-28).
+- `10 ** -5` is `9.999999999999999e-06` here and `1e-05` in CPython. Kept for performance: see "`pow` stays `libm`'s".
 - Where CPython prints a different last digit than this fork for `math.sin(x)`, this fork is the one that is the same
   everywhere.
 - To update: fetch upstream, check out the new release tag as a new branch, re-apply with `git cherry-pick` of the commits of
