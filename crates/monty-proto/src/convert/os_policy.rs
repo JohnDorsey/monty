@@ -135,12 +135,15 @@ impl TryFrom<pb::OsPolicy> for OsPolicy {
             Some(WireProcessTime::Zero(_)) => ProcessTime::Zero,
             Some(WireProcessTime::Elapsed(_)) => ProcessTime::Elapsed,
         };
+        // `denied_modules` and `host_objects_read_only` are for a Rust embedder: the wire format does not carry them.
         Ok(Self {
             datetime,
             timezone,
             sleep,
             process_time,
             random_start,
+            denied_modules: defaults.denied_modules,
+            host_objects_read_only: defaults.host_objects_read_only,
         })
     }
 }

@@ -30,6 +30,20 @@ pub struct OsPolicy {
     pub process_time: ProcessTime,
     /// Where an unseeded `random` generator gets its first state.
     pub random_start: RandomStart,
+    /// Top-level module names the sandbox refuses to import, as if they did
+    /// not exist (`ModuleNotFoundError`); a dotted import is refused when its
+    /// first component is listed. Empty by default. A host that embeds
+    /// untrusted scripts lists what it does not want them to reach (a regular
+    /// expression engine cannot be interrupted, for instance).
+    #[serde(default)]
+    pub denied_modules: Vec<String>,
+    /// When true, assigning to an attribute of a host object (`obj.x = 1`,
+    /// `setattr`) raises `AttributeError` instead of changing the sandbox's
+    /// copy. Off by default (upstream's behaviour). A host whose objects are
+    /// live views of its own state turns it on, since a changed copy would
+    /// read back as if the host had changed.
+    #[serde(default)]
+    pub host_objects_read_only: bool,
 }
 
 /// Where the clock calls read the instant.

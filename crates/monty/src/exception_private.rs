@@ -108,6 +108,17 @@ pub(crate) trait ExcTypeExt: Sized {
         SimpleException::new_msg(ExcType::AttributeError, "readonly attribute").into()
     }
 
+    /// `AttributeError` for assigning to a host object while the policy makes host objects
+    /// read-only (`OsPolicy::host_objects_read_only`).
+    #[must_use]
+    fn attribute_error_read_only(type_name: &str, attr_name: &str) -> RunError {
+        SimpleException::new_msg(
+            ExcType::AttributeError,
+            format!("cannot assign to attribute '{attr_name}' of '{type_name}': host objects are read-only"),
+        )
+        .into()
+    }
+
     /// Creates an AttributeError for a missing module attribute.
     ///
     /// Matches CPython's format: `AttributeError: module 'name' has no attribute 'attr'`,

@@ -294,6 +294,24 @@ as above. Linux (WSL): the first three crates 1,660 passed and the 3 known compi
 tests also pass on both with `-C target-feature=+fma`. The Python, wasm and JavaScript binding crates compile; their own
 test suites were not run.
 
+## Fifth change: two policies for hosts that run untrusted scripts (2026-12-01)
+
+Two fields of `OsPolicy` (the policy a host sets before every feed, which also travels in a dump), both off by default,
+so upstream's behaviour is the default:
+
+- `denied_modules: Vec<String>`: an `import` of a listed top-level name (or a submodule of it) raises
+  `ModuleNotFoundError: No module named '...'`, as if the sandbox had never had it. It is checked in
+  `VM::import_absolute`, before the native, vendored and host lookups. Voxunami lists `re` (a call cannot be interrupted),
+  `os`, `pathlib`, `asyncio`, `csv`, `tomllib`, `time` and `datetime`.
+- `host_objects_read_only: bool`: assigning to an attribute of a host object (`obj.x = 1`, `setattr`) raises
+  `AttributeError: cannot assign to attribute 'x' of 'Player': host objects are read-only`. Upstream lets the assignment
+  change the sandbox's own copy, so a script that sets `player.flying = True` reads `True` back although nothing happened
+  in the host. A host whose objects are live views turns this on.
+
+Both fields have `#[serde(default)]`, so dumps made before them still load (`dump_compat.rs` checks this). **The wire
+format does not carry them** (`monty-proto` fills the defaults); they are for a Rust embedder. Tests:
+`crates/monty/tests/sandbox_policy.rs`, including that the 19 modules Voxunami keeps still run with the others denied.
+
 ## Verification status (2026-11-16)
 
 - Windows, after the memory limit: `monty`, `monty-types` and `monty-runtime` 1,497 tests, `monty-proto` (with the

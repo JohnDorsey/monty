@@ -687,6 +687,7 @@ fn os_policy_round_trip() {
             sleep: SleepMode::System(Duration::from_millis(250)),
             process_time: ProcessTime::Elapsed,
             random_start: RandomStart::Seed(seed),
+            ..OsPolicy::default()
         };
         let back = OsPolicy::try_from(pb::OsPolicy::from(&calls)).unwrap();
         assert_eq!(back, calls);
@@ -698,6 +699,7 @@ fn os_policy_round_trip() {
             sleep,
             process_time: ProcessTime::Zero,
             random_start: RandomStart::CallHost,
+            ..OsPolicy::default()
         };
         assert_eq!(OsPolicy::try_from(pb::OsPolicy::from(&calls)).unwrap(), calls);
     }

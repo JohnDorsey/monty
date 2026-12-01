@@ -156,6 +156,12 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, HostClass> {
     }
 
     fn py_set_attr(&mut self, name: &EitherStr, value: Value, vm: &mut VM<'h>) -> RunResult<()> {
+        if vm.env.os_policy.host_objects_read_only {
+            let attr_name = name.as_str(vm.interns).to_owned();
+            let type_name = self.get(vm.heap).name(vm.heap, vm.interns).to_owned();
+            value.drop_with(vm);
+            return Err(ExcType::attribute_error_read_only(&type_name, &attr_name));
+        }
         let mut value_guard = DropGuard::new(value, vm);
         let name = name.as_value(value_guard.ctx().heap);
         let (value, vm) = value_guard.into_parts();

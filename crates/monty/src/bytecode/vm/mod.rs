@@ -2168,6 +2168,16 @@ impl<'h> VM<'h> {
 
     /// Loads a native module before consulting the file cache, vendored sources or host.
     pub(super) fn import_absolute(&mut self, name: &str, static_name: Option<StaticStrings>) -> RunResult<CallResult> {
+        let top_level = name.split('.').next().unwrap_or(name);
+        if self
+            .env
+            .os_policy
+            .denied_modules
+            .iter()
+            .any(|denied| denied == top_level)
+        {
+            return Err(ExcType::module_not_found_error(name, None));
+        }
         match static_name.and_then(StandardLib::from_static) {
             Some(module) => Ok(CallResult::Value(Value::Ref(module.create(self)))),
             None => self.import_top_level(name),

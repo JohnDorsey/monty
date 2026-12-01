@@ -81,6 +81,7 @@ pub(crate) fn extract_os_policy(options: &NativeCheckoutOptions) -> Result<OsPol
         sleep,
         process_time,
         random_start,
+        ..OsPolicy::default()
     })
 }
 
