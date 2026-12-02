@@ -85,6 +85,9 @@ pub struct MontyRepl {
     /// Host capability for binary file writes; replaced by the restoring host on load.
     #[serde(default)]
     legacy_binary_writes: bool,
+    /// See [`with_last_value_binding`](Self::with_last_value_binding); session state, so it travels in a dump.
+    #[serde(default)]
+    binds_last_value: bool,
     /// Sandbox working directory the next snippet starts in: what
     /// [`set_cwd`](Self::set_cwd) chose, then whatever `os.chdir` left the
     /// last snippet in — the directory is session state, like the globals.
@@ -133,6 +136,7 @@ impl MontyRepl {
             sources: AHashMap::new(),
             options,
             os_policy: Arc::new(OsPolicy::default()),
+            binds_last_value: false,
             legacy_binary_writes: false,
             cwd: Arc::from(DEFAULT_CWD),
             random: SessionRandom::default(),
@@ -166,6 +170,18 @@ impl MontyRepl {
     #[must_use]
     pub fn with_os_policy(mut self, os_policy: OsPolicy) -> Self {
         self.set_os_policy(os_policy);
+        self
+    }
+
+    /// Keeps the value of a snippet's last expression in the global `_`, as
+    /// CPython's interactive prompt does: a snippet that ends in an expression
+    /// whose value is not `None` binds `_` to it; any other snippet leaves `_`
+    /// as it was. Off by default. A host uses it to ask the session itself for
+    /// `repr(_)` or `str(_)`, which run the value's own `__repr__` and
+    /// `__str__`; the host's view of the value does not.
+    #[must_use]
+    pub fn with_last_value_binding(mut self) -> Self {
+        self.binds_last_value = true;
         self
     }
 
@@ -293,6 +309,7 @@ impl MontyRepl {
             os_policy: &this.os_policy,
             legacy_binary_writes: this.legacy_binary_writes,
             future_annotations: this.future_annotations,
+            binds_last_value: this.binds_last_value,
         };
         let mut executor = match Executor::new_repl_snippet(
             code,
@@ -404,6 +421,7 @@ impl MontyRepl {
             os_policy: &self.os_policy,
             legacy_binary_writes: self.legacy_binary_writes,
             future_annotations: self.future_annotations,
+            binds_last_value: self.binds_last_value,
         };
         let mut executor = Executor::new_repl_snippet(
             code,
@@ -523,6 +541,8 @@ impl MontyRepl {
                 os_policy: &self.os_policy,
                 legacy_binary_writes: self.legacy_binary_writes,
                 future_annotations: self.future_annotations,
+                // a call by the host is no line of the session's
+                binds_last_value: false,
             },
         )?;
         self.sources.insert(input_script_name, executor.program.code.clone());

@@ -282,6 +282,10 @@ pub(crate) struct Program {
     /// `/` unless the host set one (see [`MontyRun::set_cwd`]). Shared with
     /// the REPL session like `script_name`.
     pub(crate) cwd: Arc<str>,
+    /// The global slot of `_`, when the REPL session keeps the value of a
+    /// snippet's last expression there (see [`MontyRepl::with_last_value_binding`](crate::MontyRepl::with_last_value_binding)).
+    #[serde(default)]
+    pub(crate) last_value_slot: Option<NamespaceId>,
 }
 
 /// Per-run environment handed to a fresh VM: the sandbox working directory,
@@ -305,6 +309,8 @@ pub(crate) struct VmEnv<'h> {
     /// Clock, sleep and random initialization policies.
     pub(crate) os_policy: &'h OsPolicy,
     pub(crate) legacy_binary_writes: bool,
+    /// The global slot `_` that a REPL snippet's value is kept in, if it is kept.
+    pub(crate) last_value_slot: Option<NamespaceId>,
 }
 
 impl VmEnv<'_> {
@@ -337,6 +343,7 @@ impl Default for VmEnv<'static> {
             options: CompileOptions::default(),
             os_policy: &DEFAULT_OS_POLICY,
             legacy_binary_writes: false,
+            last_value_slot: None,
         }
     }
 }
@@ -362,6 +369,8 @@ pub(crate) struct ReplSession<'a> {
     /// Whether an earlier feed ran `from __future__ import annotations`, which
     /// persists for the rest of the session as in CPython's interactive mode.
     pub(crate) future_annotations: bool,
+    /// Whether the session keeps the value of a snippet's last expression as `_`.
+    pub(crate) binds_last_value: bool,
 }
 
 impl Executor {
@@ -402,6 +411,7 @@ impl Executor {
                 legacy_binary_writes: false,
                 script_name: Arc::from(script_name),
                 cwd: Arc::from(DEFAULT_CWD),
+                last_value_slot: None,
             },
             heap_capacity: namespace_size,
         })
@@ -430,6 +440,15 @@ impl Executor {
 
         // Preparation assigns provisional global slots alongside the private intern IDs.
         let globals_len = globals.len();
+        let last_value_slot = if session.binds_last_value {
+            Some(
+                globals
+                    .ensure_slot(StringId::from_ascii(b'_'), CodeRange::default())
+                    .map_err(|e| e.into_python_exc(script_name, &code))?,
+            )
+        } else {
+            None
+        };
         let compiled = compile_module_source(
             &code,
             script_name,
@@ -459,6 +478,7 @@ impl Executor {
                 legacy_binary_writes: session.legacy_binary_writes,
                 script_name: Arc::clone(session.script_name),
                 cwd: Arc::clone(session.cwd),
+                last_value_slot,
             },
             heap_capacity: 0,
         })
@@ -542,6 +562,7 @@ impl Executor {
                 legacy_binary_writes: session.legacy_binary_writes,
                 script_name: Arc::clone(session.script_name),
                 cwd: Arc::clone(session.cwd),
+                last_value_slot: None,
             },
             heap_capacity: 0,
         })
@@ -711,6 +732,7 @@ impl Program {
             options: self.options,
             os_policy: &self.os_policy,
             legacy_binary_writes: self.legacy_binary_writes,
+            last_value_slot: self.last_value_slot,
         }
     }
 
@@ -727,6 +749,7 @@ impl Program {
             legacy_binary_writes: false,
             script_name: Arc::from(""),
             cwd: Arc::from(DEFAULT_CWD),
+            last_value_slot: None,
         }
     }
 
@@ -746,6 +769,9 @@ impl Program {
         // attributes or external functions, so lookups are answered `Undefined`
         // and a called external function is an undefined name.
         loop {
+            if let Ok(FrameExit::Return(value)) = &frame_exit_result {
+                vm.bind_last_value(value);
+            }
             match answer_unserved_lookups(frame_exit_result, vm) {
                 Ok(FrameExit::ExternalCall {
                     function_name,

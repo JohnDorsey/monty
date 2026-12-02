@@ -312,6 +312,16 @@ Both fields have `#[serde(default)]`, so dumps made before them still load (`dum
 format does not carry them** (`monty-proto` fills the defaults); they are for a Rust embedder. Tests:
 `crates/monty/tests/sandbox_policy.rs`, including that the 19 modules Voxunami keeps still run with the others denied.
 
+## Sixth change: a session may keep the last value in `_` (2026-12-02)
+
+`MontyRepl::with_last_value_binding()` (off by default): a snippet that ends in an expression whose value is not `None`
+binds the global `_` to that value, as CPython's interactive prompt does; any other snippet, and one that raises, leaves
+`_` alone. The flag is session state and travels in a dump. A host needs it to ask the session itself for `repr(_)` or
+`str(_)`: the host's view of a returned object does not run the object's `__repr__` or `__str__`, and an instance sent
+back to the session as an input is refused once nothing there holds it ("sandbox instance of 'X' no longer exists",
+measured). The value is stored in `convert_frame_exit` and `Program::run_to_completion`, before it is exported. Tests:
+`crates/monty/tests/last_value.rs`.
+
 ## Verification status (2026-11-16)
 
 - Windows, after the memory limit: `monty`, `monty-types` and `monty-runtime` 1,497 tests, `monty-proto` (with the

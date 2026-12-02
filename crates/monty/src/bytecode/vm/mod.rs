@@ -2184,6 +2184,20 @@ impl<'h> VM<'h> {
         }
     }
 
+    /// Keeps `value`, what a REPL snippet's last expression gave, in the global
+    /// `_` when the session asks for that. `None` is not kept (CPython's rule).
+    pub(crate) fn bind_last_value(&mut self, value: &Value) {
+        let Some(slot) = self.env.last_value_slot else {
+            return;
+        };
+        if matches!(value, Value::None) {
+            return;
+        }
+        let kept = value.clone_with_heap(self.heap);
+        let old = mem::replace(&mut self.globals[slot.index()], kept);
+        old.drop_with(self);
+    }
+
     /// Resumes execution after an external call completes.
     ///
     /// Pushes the return value onto the stack and continues execution.

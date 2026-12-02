@@ -1118,10 +1118,13 @@ pub(crate) fn convert_frame_exit(result: RunResult<FrameExit>, vm: &mut VM<'_>) 
     // `instruction_ip` still names the opcode that suspended, so the current
     // position is the suspending expression for every exit but `ResolveFutures`.
     match result {
-        Ok(FrameExit::Return(value)) => match vm.export_on_clock(|vm| MontyObject::export(value, vm)) {
-            Ok(obj) => ConvertedExit::Complete(obj),
-            Err(err) => ConvertedExit::Error(err),
-        },
+        Ok(FrameExit::Return(value)) => {
+            vm.bind_last_value(&value);
+            match vm.export_on_clock(|vm| MontyObject::export(value, vm)) {
+                Ok(obj) => ConvertedExit::Complete(obj),
+                Err(err) => ConvertedExit::Error(err),
+            }
+        }
         Ok(FrameExit::ExternalCall {
             function_name,
             args,
