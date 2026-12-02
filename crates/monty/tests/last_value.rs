@@ -118,6 +118,19 @@ fn the_binding_and_the_value_travel_in_a_dump() {
 }
 
 #[test]
+fn a_question_asked_with_the_binding_off_leaves_underscore_alone() {
+    let (mut repl, _) = feed(binding(), "[1, 2]");
+    repl.set_last_value_binding(false);
+    let (mut repl, asked) = feed(repl, "repr(_)");
+    assert_eq!(asked.unwrap(), MontyObject::string("[1, 2]"));
+    repl.set_last_value_binding(true);
+    assert_eq!(
+        feed(repl, "_").1.unwrap(),
+        MontyObject::list([MontyObject::int(1), MontyObject::int(2)])
+    );
+}
+
+#[test]
 fn many_values_do_not_pile_up() {
     // each new value releases the one before: the session's size stays put
     let mut repl = binding();

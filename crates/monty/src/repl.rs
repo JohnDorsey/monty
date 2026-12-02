@@ -181,8 +181,14 @@ impl MontyRepl {
     /// `__str__`; the host's view of the value does not.
     #[must_use]
     pub fn with_last_value_binding(mut self) -> Self {
-        self.binds_last_value = true;
+        self.set_last_value_binding(true);
         self
+    }
+
+    /// Turns the binding of [`with_last_value_binding`](Self::with_last_value_binding) on or off for the snippets fed from
+    /// now on, so that a host can ask about `_` without its question taking `_`'s place. `_` keeps its value either way.
+    pub fn set_last_value_binding(&mut self, binds: bool) {
+        self.binds_last_value = binds;
     }
 
     /// Selects write/append-only file I/O for a host without positional writes.
