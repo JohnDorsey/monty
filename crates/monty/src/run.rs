@@ -16,6 +16,7 @@ use crate::{
     bytecode::{Code, CodeBuilder, Compiler, FrameExit, Opcode, VM},
     exception_private::{ExcTypeExt, RunError, RunResult},
     heap::{DropWithContext, Heap, HeapReader},
+    inline_host::InlineHostHandle,
     intern::{CompileInterns, Interns, StringId},
     name_map::NameMap,
     namespace::NamespaceId,
@@ -286,6 +287,9 @@ pub(crate) struct Program {
     /// snippet's last expression there (see [`MontyRepl::with_last_value_binding`](crate::MontyRepl::with_last_value_binding)).
     #[serde(default)]
     pub(crate) last_value_slot: Option<NamespaceId>,
+    /// Who answers where the interpreter cannot suspend; see [`MontyRepl::set_inline_host`](crate::MontyRepl::set_inline_host).
+    #[serde(skip)]
+    pub(crate) inline_host: Option<InlineHostHandle>,
 }
 
 /// Per-run environment handed to a fresh VM: the sandbox working directory,
@@ -311,6 +315,8 @@ pub(crate) struct VmEnv<'h> {
     pub(crate) legacy_binary_writes: bool,
     /// The global slot `_` that a REPL snippet's value is kept in, if it is kept.
     pub(crate) last_value_slot: Option<NamespaceId>,
+    /// Who answers where the interpreter cannot suspend.
+    pub(crate) inline_host: Option<InlineHostHandle>,
 }
 
 impl VmEnv<'_> {
@@ -344,6 +350,7 @@ impl Default for VmEnv<'static> {
             os_policy: &DEFAULT_OS_POLICY,
             legacy_binary_writes: false,
             last_value_slot: None,
+            inline_host: None,
         }
     }
 }
@@ -371,6 +378,8 @@ pub(crate) struct ReplSession<'a> {
     pub(crate) future_annotations: bool,
     /// Whether the session keeps the value of a snippet's last expression as `_`.
     pub(crate) binds_last_value: bool,
+    /// Who answers where the interpreter cannot suspend.
+    pub(crate) inline_host: Option<&'a InlineHostHandle>,
 }
 
 impl Executor {
@@ -412,6 +421,7 @@ impl Executor {
                 script_name: Arc::from(script_name),
                 cwd: Arc::from(DEFAULT_CWD),
                 last_value_slot: None,
+                inline_host: None,
             },
             heap_capacity: namespace_size,
         })
@@ -479,6 +489,7 @@ impl Executor {
                 script_name: Arc::clone(session.script_name),
                 cwd: Arc::clone(session.cwd),
                 last_value_slot,
+                inline_host: session.inline_host.cloned(),
             },
             heap_capacity: 0,
         })
@@ -563,6 +574,7 @@ impl Executor {
                 script_name: Arc::clone(session.script_name),
                 cwd: Arc::clone(session.cwd),
                 last_value_slot: None,
+                inline_host: session.inline_host.cloned(),
             },
             heap_capacity: 0,
         })
@@ -733,6 +745,7 @@ impl Program {
             os_policy: &self.os_policy,
             legacy_binary_writes: self.legacy_binary_writes,
             last_value_slot: self.last_value_slot,
+            inline_host: self.inline_host.clone(),
         }
     }
 
@@ -750,6 +763,7 @@ impl Program {
             script_name: Arc::from(""),
             cwd: Arc::from(DEFAULT_CWD),
             last_value_slot: None,
+            inline_host: None,
         }
     }
 

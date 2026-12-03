@@ -529,10 +529,28 @@ pub(crate) fn resume_lookup(
     scope: &LookupScope,
     name: &str,
 ) -> RunResult<FrameExit> {
+    match looked_up(vm, answer, effect, scope, name) {
+        Ok(value) => {
+            vm.push(value);
+            vm.run_external()
+        }
+        Err(error) => vm.resume_with_exception(error),
+    }
+}
+
+/// What a lookup answered with `answer` gives, a plain name's value cached on the way, or the error it raises. See
+/// [`resume_lookup`].
+pub(crate) fn looked_up(
+    vm: &mut VM<'_>,
+    answer: LookupAnswer,
+    effect: Option<PendingLookupEffect>,
+    scope: &LookupScope,
+    name: &str,
+) -> RunResult<Value> {
     let value = match (answer, effect) {
         (LookupAnswer::Error(err), effect) => {
             effect.drop_with(vm);
-            return vm.resume_with_exception(import_from_error(err, name, vm));
+            return Err(import_from_error(err, name, vm));
         }
         (LookupAnswer::Value(value), Some(effect)) => effect.apply(Some(value), vm),
         (LookupAnswer::Undefined, Some(effect)) => effect.apply(None, vm),
@@ -557,11 +575,10 @@ pub(crate) fn resume_lookup(
             value
         }
         (LookupAnswer::Undefined, None) => {
-            return vm.resume_with_exception(import_from_error(undefined_lookup_error(scope, name), name, vm));
+            return Err(import_from_error(undefined_lookup_error(scope, name), name, vm));
         }
     };
-    vm.push(value);
-    vm.run_external()
+    Ok(value)
 }
 
 /// Converts missing import attributes to `ImportError` for `from` imports or

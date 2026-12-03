@@ -10,7 +10,7 @@ use monty_types::{MontyUuid, OsFunctionCall};
 
 use super::{
     CallFrame, FrameGlobals, FrameNamespace, MissingNames, VM, attr::PendingLookupEffect, function_namespace,
-    recursion::RunReentryGuard,
+    inline::Inline, recursion::RunReentryGuard,
 };
 use crate::{
     args::{ArgValues, KwargsValues},
@@ -144,32 +144,40 @@ impl CallResult {
     fn finish_synchronously(self, vm: &mut VM<'_>) -> RunResult<Value> {
         match self {
             Self::Value(value) => Ok(value),
-            // With no host to answer, `hasattr` and `getattr` see an undefined attribute.
-            Self::AttrLookup {
-                effect: Some(effect), ..
-            } => Ok(effect.apply(None, vm)),
             Self::FramePushed => {
                 // Stop both normal returns and exception unwinding before the Rust caller's frame.
                 vm.current_frame_mut().should_return = true;
                 loop {
-                    match vm.run()? {
+                    let exit = match vm.run()? {
                         FrameExit::Return(value) => return Ok(value),
-                        FrameExit::AttrLookup {
+                        exit => exit,
+                    };
+                    let error = match vm.answer_exit_inline(exit) {
+                        Inline::Answered(Ok(())) => continue,
+                        Inline::Answered(Err(error)) => error,
+                        // With no host to answer, `hasattr` and `getattr` see an undefined attribute.
+                        Inline::NotAsked(FrameExit::AttrLookup {
                             effect: Some(effect), ..
-                        } => {
+                        }) => {
                             let value = effect.apply(None, vm);
                             vm.push(value);
+                            continue;
                         }
-                        exit => {
-                            let error = vm.unsupported_frame_exit(exit);
-                            if let Some(error) = vm.handle_exception(error) {
-                                return Err(error);
-                            }
-                        }
+                        Inline::NotAsked(exit) => vm.unsupported_frame_exit(exit),
+                    };
+                    if let Some(error) = vm.handle_exception(error) {
+                        return Err(error);
                     }
                 }
             }
-            unsupported => Err(vm.unsupported_call_result(unsupported)),
+            question => match vm.answer_call_inline(question) {
+                Inline::Answered(answered) => answered,
+                // As above.
+                Inline::NotAsked(Self::AttrLookup {
+                    effect: Some(effect), ..
+                }) => Ok(effect.apply(None, vm)),
+                Inline::NotAsked(unsupported) => Err(vm.unsupported_call_result(unsupported)),
+            },
         }
     }
 }

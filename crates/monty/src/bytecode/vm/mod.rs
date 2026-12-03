@@ -13,6 +13,7 @@ mod context_manager;
 mod exceptions;
 mod format;
 mod import_star;
+mod inline;
 mod iteration;
 pub(crate) use iteration::compile_iteration_catcher;
 mod module_cache;

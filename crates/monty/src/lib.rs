@@ -20,6 +20,7 @@ mod function;
 mod hash;
 mod heap_data;
 mod identity;
+mod inline_host;
 mod intern;
 mod modules;
 mod name_map;
@@ -60,6 +61,7 @@ pub use crate::{
         DUMP_VERSION, Dump, DumpDecodeError, DumpEncodeError, DumpError, MIN_SUPPORTED_DUMP_VERSION, Session,
         SessionRef, dump,
     },
+    inline_host::{InlineCall, InlineHost},
     parse::type_check_nesting_exception,
     repl::{
         CheckedSource, GlobalContent, MontyRepl, ReplContinuationMode, ReplFunctionCall, ReplNameLookup, ReplOsCall,

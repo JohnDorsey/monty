@@ -29,6 +29,7 @@ use crate::{
     defer_drop,
     exception_private::{ExcTypeExt, RunError},
     heap::{DropWithContext, Heap, HeapData, HeapReader, model::VALUE_BYTES},
+    inline_host::{InlineHost, InlineHostHandle},
     intern::{Interns, StringId},
     name_map::NameMap,
     object_bridge::{MontyGraphExt, MontyObjectExt},
@@ -106,6 +107,9 @@ pub struct MontyRepl {
     /// applies to every later feed, as in CPython's interactive mode.
     #[serde(default)]
     future_annotations: bool,
+    /// See [`set_inline_host`](Self::set_inline_host). The host's, not session state: never part of a dump.
+    #[serde(skip)]
+    inline_host: Option<InlineHostHandle>,
     /// Persistent heap across snippets.
     heap: Heap,
     /// Persistent global variable values across snippets.
@@ -145,6 +149,7 @@ impl MontyRepl {
             random: SessionRandom::default(),
             modules: ModuleCache::default(),
             future_annotations: false,
+            inline_host: None,
             heap,
             globals: Vec::new(),
         }
@@ -192,6 +197,13 @@ impl MontyRepl {
     /// now on, so that a host can ask about `_` without its question taking `_`'s place. `_` keeps its value either way.
     pub fn set_last_value_binding(&mut self, binds: bool) {
         self.binds_last_value = binds;
+    }
+
+    /// Sets who answers, in the snippets fed from now on, what a script asks of the host from inside the interpreter's
+    /// own work, where execution cannot suspend: see [`InlineHost`]. `None`, the default, leaves such questions failing.
+    /// A snippet already suspended keeps the one it was fed with; a loaded dump has none.
+    pub fn set_inline_host(&mut self, host: Option<Arc<dyn InlineHost>>) {
+        self.inline_host = host.map(InlineHostHandle);
     }
 
     /// Selects write/append-only file I/O for a host without positional writes.
@@ -319,6 +331,7 @@ impl MontyRepl {
             legacy_binary_writes: this.legacy_binary_writes,
             future_annotations: this.future_annotations,
             binds_last_value: this.binds_last_value,
+            inline_host: this.inline_host.as_ref(),
         };
         let mut executor = match Executor::new_repl_snippet(
             code,
@@ -431,6 +444,7 @@ impl MontyRepl {
             legacy_binary_writes: self.legacy_binary_writes,
             future_annotations: self.future_annotations,
             binds_last_value: self.binds_last_value,
+            inline_host: self.inline_host.as_ref(),
         };
         let mut executor = Executor::new_repl_snippet(
             code,
@@ -552,6 +566,7 @@ impl MontyRepl {
                 future_annotations: self.future_annotations,
                 // a call by the host is no line of the session's
                 binds_last_value: false,
+                inline_host: self.inline_host.as_ref(),
             },
         )?;
         self.sources.insert(input_script_name, executor.program.code.clone());

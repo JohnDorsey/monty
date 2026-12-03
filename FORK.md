@@ -348,6 +348,29 @@ of it, and a saved world can come from anybody.
 With it, a fix in `monty-types`: the host's `repr` of a tuple of one wrote `(4)`; it writes `(4,)`
 (`a_tuple_of_one_has_its_comma`).
 
+## Eighth change: a host can answer where the interpreter cannot suspend (2026-12-03)
+
+Inside a sort key, the function given to `map`, `filter`, `max` or `itertools`, and every special method a class defines
+(`__eq__`, `__bool__`, `__repr__`, ...), the interpreter is part way through native code and cannot pause for its host.
+Upstream makes a host call there `NotImplementedError`, reports a lazy attribute of a host object as **missing**
+(`sorted(players, key=lambda p: p.name)` fails with "object has no attribute 'name'") and lets `hasattr()` there answer
+`False`, which is a wrong answer and no error.
+
+`MontyRepl::set_inline_host(Some(Arc<dyn InlineHost>))` (off by default, so upstream's behaviour is the default) names
+who answers there, on the spot: `look_up` for an unbound name or a host object's attribute, `call` for a function or a
+method. The answers are taken as the matching resume takes them (a name found stays bound; `hasattr()` and `getattr()`
+treat "undefined" as they do elsewhere); `Err` from the host ends the snippet uncatchably. Everywhere else execution
+suspends as before, so a host serves both and should answer them alike.
+
+- All such places end in `CallResult::finish_synchronously`, so this is one change (`bytecode/vm/inline.rs`), not one a
+  builtin.
+- The handle lives on the session and goes into each snippet's `Program`; both fields are `#[serde(skip)]`, so a dump
+  carries none and a loaded session has none until the host sets one. Dumps and the wire format do not change.
+- **Not asked there:** operating system calls (imports among them) and futures.
+- A host that answers there is called while native code of the interpreter is on the Rust stack, and must not run code
+  in the session that asks. Its time counts as the script's against a time limit; the step budget does not see it.
+- Tests: `crates/monty/tests/inline_host.rs`.
+
 ## Verification status (2026-11-16)
 
 - Windows, after the memory limit: `monty`, `monty-types` and `monty-runtime` 1,497 tests, `monty-proto` (with the
