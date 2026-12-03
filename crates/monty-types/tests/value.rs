@@ -745,3 +745,15 @@ fn display_is_str_and_py_repr_is_repr() {
     assert_eq!(instance.py_repr(), "Foo(x=1)");
     assert_eq!(instance.type_name(), "Foo");
 }
+
+#[test]
+fn a_tuple_of_one_has_its_comma() {
+    let one = MontyObject::tuple([MontyObject::int(4)]);
+    assert_eq!(one.py_repr(), "(4,)");
+    assert_eq!(MontyObject::list([one]).py_repr(), "[(4,)]");
+    assert_eq!(MontyObject::tuple([]).py_repr(), "()");
+    assert_eq!(
+        MontyObject::tuple([MontyObject::int(4), MontyObject::int(5)]).py_repr(),
+        "(4, 5)"
+    );
+}

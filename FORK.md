@@ -322,6 +322,32 @@ back to the session as an input is refused once nothing there holds it ("sandbox
 measured). The value is stored in `convert_frame_exit` and `Program::run_to_completion`, before it is exported. Tests:
 `crates/monty/tests/last_value.rs`.
 
+## Seventh change: a host can ask what a session's globals hold (2026-12-02)
+
+`MontyRepl::global_contents(data_room)` lists every bound global, in the order the session first named it, with one of:
+plain data (`None`, bools, numbers, texts, bytes, and lists, tuples, dicts, sets and frozensets of these) as a
+`MontyObject`; the statement that binds the name again (the `def` or `class` statement at the top level of a snippet that
+made the function or class held, decorators included, or an `import`); too large; or something else, by its type name. It
+runs none of the session's code and changes nothing.
+
+A host needs it to save a session as source and values. Voxunami cannot save the dump: loading a dump trusts every byte
+of it, and a saved world can come from anybody.
+
+- **`data_room` is shared** by all the globals (16 bytes a value, and the bytes of its texts), and bounds the work as
+  well as the answer: a few steps make a list that holds one list over and over, or one list under thousands of names.
+  After four times the room has gone on values that were not given, only small ones are looked at.
+- **A class records where its `class` statement was** (`Class::made_at`, `#[serde(default)]`, so older dumps load; a
+  class from one of those is "something else"). A function already carried its position.
+- **An import is found by running it**: for a value that is a module's own function or type, each distinct
+  `from M import ...` of the session's snippets is run in an empty session and what it binds compared, since a value does
+  not say which module holds it.
+- A lambda, a closure, a function or class made under an `if` or by `exec`, an alias under another name, and a decorated
+  function whose decorator gave back something else are all "something else": no one statement says them.
+- Tests: `crates/monty/tests/session_contents.rs`.
+
+With it, a fix in `monty-types`: the host's `repr` of a tuple of one wrote `(4)`; it writes `(4,)`
+(`a_tuple_of_one_has_its_comma`).
+
 ## Verification status (2026-11-16)
 
 - Windows, after the memory limit: `monty`, `monty-types` and `monty-runtime` 1,497 tests, `monty-proto` (with the

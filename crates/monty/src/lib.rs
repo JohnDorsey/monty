@@ -62,8 +62,8 @@ pub use crate::{
     },
     parse::type_check_nesting_exception,
     repl::{
-        CheckedSource, MontyRepl, ReplContinuationMode, ReplFunctionCall, ReplNameLookup, ReplOsCall, ReplProgress,
-        ReplResolveFutures, ReplStartError, detect_repl_continuation_mode,
+        CheckedSource, GlobalContent, MontyRepl, ReplContinuationMode, ReplFunctionCall, ReplNameLookup, ReplOsCall,
+        ReplProgress, ReplResolveFutures, ReplStartError, SessionGlobal, detect_repl_continuation_mode,
     },
     run::MontyRun,
     run_progress::{FunctionCall, NameLookup, OsCall, ResolveFutures, RunProgress},

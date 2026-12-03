@@ -57,6 +57,17 @@ pub(crate) enum ModuleName {
 }
 
 impl Module {
+    /// The name an `import` finds this module by again; `None` for a module a host defined or one read from a file.
+    pub(crate) fn importable_name<'a>(&'a self, interns: &'a Interns) -> Option<&'a str> {
+        if self.id.is_some() || self.file.is_some() {
+            return None;
+        }
+        Some(match &self.name {
+            ModuleName::Interned(id) => interns.get_str(*id),
+            ModuleName::Owned(name) => name,
+        })
+    }
+
     /// Creates a new bundled module with an empty attributes dictionary.
     ///
     /// Attribute names are interned lazily when the module materializes them.

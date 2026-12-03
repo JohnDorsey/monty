@@ -653,7 +653,8 @@ impl<'a> ObjectRef<'a> {
             MontyNode::Tuple(ids) => {
                 pieces.push(Text("("));
                 push_repr_items(&mut pieces, ids);
-                pieces.push(Text(")"));
+                // the comma that tells a tuple of one from brackets
+                pieces.push(Text(if ids.len() == 1 { ",)" } else { ")" }));
             }
             MontyNode::NamedTuple {
                 type_name,

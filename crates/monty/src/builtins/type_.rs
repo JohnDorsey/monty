@@ -162,7 +162,7 @@ fn create_class(
             }
         })
         .collect();
-    let class = Class::with_bases(class_name, namespace_dict, owned_bases, mro.into());
+    let class = Class::with_bases(class_name, namespace_dict, owned_bases, mro.into()).made_here(vm.current_position());
     let class_value = Value::allocate(class, vm.heap);
     let mut class_guard = DropGuard::new(class_value, vm);
     let (class_value, vm) = class_guard.as_parts_mut();

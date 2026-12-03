@@ -22,6 +22,7 @@ use crate::{
         HeapReader, heap_read_ref_as_field_mut,
     },
     intern::{Interns, StringId},
+    parse::CodeRange,
     types::{Union, str::allocate_string, r#type::bind_init_subclass},
     value::{EitherStr, Value},
 };
@@ -58,9 +59,26 @@ pub(crate) struct Class {
     /// its instances) crosses to the host; dumped with the heap so it stays
     /// stable across restores.
     uuid: Option<MontyUuid>,
+    /// Where in the source the class was made: the head of its `class` statement, or the call of `type` that made
+    /// it. Absent in a class made by the interpreter itself, and in one from a dump written before this field.
+    #[serde(default)]
+    made_at: Option<CodeRange>,
 }
 
 impl Class {
+    /// The same class, saying where it was made.
+    #[must_use]
+    pub(crate) fn made_here(mut self, position: CodeRange) -> Self {
+        self.made_at = Some(position);
+        self
+    }
+
+    /// Where the class was made, if that is known.
+    #[must_use]
+    pub(crate) fn made_at(&self) -> Option<CodeRange> {
+        self.made_at
+    }
+
     /// Creates a new class object with no explicit bases, so `object` is its only ancestor.
     #[must_use]
     pub fn new(name: EitherStr, namespace: Dict) -> Self {
@@ -82,6 +100,7 @@ impl Class {
             bases,
             mro,
             uuid: None,
+            made_at: None,
         }
     }
 

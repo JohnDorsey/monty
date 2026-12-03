@@ -2666,7 +2666,7 @@ impl<'h> VM<'h> {
     }
 
     /// Returns the source position for the instruction currently executing.
-    pub(super) fn current_position(&self) -> CodeRange {
+    pub(crate) fn current_position(&self) -> CodeRange {
         self.current_frame
             .code
             .location_for_offset(self.instruction_ip)

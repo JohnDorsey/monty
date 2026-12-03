@@ -9,9 +9,12 @@
 //! cloned, so the cost of a feed depends on the snippet, not on how much the
 //! session has already run.
 
+mod contents;
+
 use std::{mem, sync::Arc};
 
 use ahash::AHashMap;
+pub use contents::{GlobalContent, SessionGlobal};
 use monty_types::{
     CallArgs, ExcType, MontyException, MontyObject, MontyUuid, NamedValues, OsFunctionCall, OsPolicy, PrintWriter,
     ResourceTracker, SOURCE_SCAN_THRESHOLD, SourceRange,
