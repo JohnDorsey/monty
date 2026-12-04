@@ -391,9 +391,13 @@ impl Dict {
             .expect("json object keys are always hashable strings")
             .raw();
         let key_str = key.as_str(vm).expect("json object keys are always string values");
-        let found = self.table.find(hash, |entry| {
+        let (found, walk) = self.table.find(hash, |entry| {
             json_key_equals_str(&entry.key, key_str, vm.heap, vm.interns)
         });
+        if let Err(err) = walk.charge(&vm.heap.tracker) {
+            DictEntry { key, value, hash }.drop_with(vm);
+            return Err(err.into());
+        }
 
         if let Some(slot) = found {
             let old_value = mem::replace(&mut self.table.entry_mut(slot).value, value);
@@ -583,9 +587,11 @@ impl Dict {
         key_str.hash(&mut hasher);
         let hash = hasher.finish();
 
-        self.table
-            .find(hash, |entry| json_key_equals_str(&entry.key, key_str, heap, interns))
-            .map(|slot| &self.table.entry(&slot).value)
+        let (found, walk) = self
+            .table
+            .find(hash, |entry| json_key_equals_str(&entry.key, key_str, heap, interns));
+        walk.count(&heap.tracker);
+        found.map(|slot| &self.table.entry(&slot).value)
     }
 
     /// Sets a key-value pair in the dict.
@@ -643,10 +649,11 @@ impl<'h> HeapReadMut<'h, Dict> {
     ) -> Option<Value> {
         let key_str = interns.get_str(key);
         let hash = interns.str_hash(key).raw();
-        let found = self
+        let (found, walk) = self
             .get(heap)
             .table
             .find(hash, |entry| json_key_equals_str(&entry.key, key_str, heap, interns));
+        walk.count(&heap.tracker);
         let dict = self.get_mut(heap);
         dict.contains_refs |= matches!(value, Value::Ref(_));
         let entry = DictEntry {
@@ -1999,7 +2006,8 @@ fn dict_popitem<'h>(dict: &HeapReadMut<'h, Dict>, vm: &mut VM<'h>) -> RunResult<
 
     // Remove the last entry (LIFO order). Nothing shifts, so only its bucket
     // goes — no O(n) reindex.
-    let entry = this.table.pop_last().expect("dict is not empty");
+    let (entry, walk) = this.table.pop_last().expect("dict is not empty");
+    walk.count(&vm.heap.tracker);
 
     // Create tuple (key, value)
     Ok(allocate_tuple(smallvec![entry.key, entry.value], vm.heap))

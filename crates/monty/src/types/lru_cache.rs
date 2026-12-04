@@ -314,9 +314,9 @@ fn insert_new<'h>(cache: &mut HeapObjectRead<'h, LruCache>, key: Value, hash: u6
 fn evict_one<'h>(cache: &mut HeapObjectRead<'h, LruCache>, vm: &mut VM<'h>) {
     let table = &cache.get(vm.heap).cache;
     if let Some(oldest) = table.live().min_by_key(|entry| entry.stamp.get()) {
-        let slot = table
-            .find(oldest.hash, |entry| entry.stamp == oldest.stamp)
-            .expect("oldest entry is in the cache");
+        let (slot, walk) = table.find(oldest.hash, |entry| entry.stamp == oldest.stamp);
+        let slot = slot.expect("oldest entry is in the cache");
+        walk.count(&vm.heap.tracker);
         cache.get_mut(vm.heap).cache.remove(slot).drop_with(vm);
     }
 }

@@ -371,6 +371,31 @@ suspends as before, so a host serves both and should answer them alike.
   in the session that asks. Its time counts as the script's against a time limit; the step budget does not see it.
 - Tests: `crates/monty/tests/inline_host.rs`.
 
+## Ninth change: keys of a `dict` or `set` are spread, and a long chain costs steps (2026-12-03)
+
+An `int` hashes as itself and a float with a fraction as its bits, and the table under `dict` and `set` picks a bucket
+by the low bits of the hash. Ordinary keys therefore shared one chain: `0.5, 1.5, 2.5, ...`, multiples of a large power
+of two, two numbers packed as `x << 32 | y`. Filling a set with them took time in the square of its size (32,000 such
+floats: 655 ms in release), and the step budget did not see it. So did objects whose `__hash__` answers one number
+(20,000 of them: 33 s).
+
+- `bucket_hash` (`types/hash_table.rs`) stirs a Python hash before it files or looks up an entry. It is a fixed function,
+  the same on every platform. `hash()`, the order of iteration, dumps and the wire format are as before.
+- A lookup charges a step for each entry it looks at beyond 16, and for each comparison by `py_eq` beyond its first
+  (`Walk`). Where keys are spread no lookup looked at more than 10 entries (five shapes of key and random ones, up to
+  900,000), so ordinary scripts keep the counts they had; the golden counts did not move. Past 16 the count of a walk
+  depends on how `hashbrown` lays out its table: the same on Windows and Linux on x86-64, perhaps not on a processor
+  where it groups buckets differently.
+- Measured in release on Windows: 100,000 floats `i + 0.5` into a set, 10 ms; the 20,000 objects of one hash are refused
+  by a budget of 1,000,000 steps after 47 ms.
+- The price: a large `dict` of integers counting up no longer lies in order in memory (200,000 built and read back:
+  35.5 ms before, 44 ms after). Looking up integers that are not there got faster (100,000 in a set of 100,000: 135 ms
+  before, 18 ms after); string keys, attributes and loops moved by a few percent at most.
+- Not bounded exactly: keys picked on purpose can still cost more than their steps, up to about 0.2 s measured for a
+  budget of 1,000,000.
+- Tests: `crates/monty/tests/hash_chains.rs` and `patterned_hashes_do_not_share_a_chain` in `types/hash_table.rs`. At a
+  merge, a new caller of `PyHashTable::find`, `try_find` or `pop_last` gets a `Walk` that it must charge.
+
 ## Verification status (2026-11-16)
 
 - Windows, after the memory limit: `monty`, `monty-types` and `monty-runtime` 1,497 tests, `monty-proto` (with the

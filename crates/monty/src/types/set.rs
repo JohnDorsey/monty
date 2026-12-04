@@ -152,12 +152,10 @@ impl SetStorage {
 
         // CPython compares the stored element on the left, which an asymmetric
         // user `__eq__` can tell apart — `TableProbe::find_index` does the same.
-        let existing = self
-            .table
-            .try_find(hash, |entry| entry.value.py_eq(value, vm))?
-            .is_some();
+        let (found, walk) = self.table.try_find(hash, |entry| entry.value.py_eq(value, vm))?;
+        walk.charge(&vm.heap.tracker)?;
 
-        if existing {
+        if found.is_some() {
             Ok(false)
         } else {
             let (value, vm) = value_guard.into_parts();
@@ -210,7 +208,8 @@ impl<'h> HeapReadMut<'h, SetStorage> {
         }
 
         // Remove the last entry (most efficient)
-        let entry = self.get_mut(vm.heap).table.pop_last().expect("checked non-empty");
+        let (entry, walk) = self.get_mut(vm.heap).table.pop_last().expect("checked non-empty");
+        walk.count(&vm.heap.tracker);
         Ok(entry.value)
     }
 

@@ -55,6 +55,83 @@ use crate::{
     value::Value,
 };
 
+/// How many entries one walk of a bucket chain may look at for nothing.
+///
+/// A lookup in a table whose keys are spread looks at one or two; none looked at more than ten, over sets of keys of
+/// several shapes of up to 900,000.
+const FREE_LOOKED_AT: u64 = 16;
+
+/// The hash an entry is filed under in the bucket table, made from its Python hash.
+///
+/// The Python hash is no good there as it stands. An `int` hashes as itself and a float with a fraction as its bits,
+/// and the table picks a bucket by the low bits and tells the entries of a bucket apart by the top seven: floats like
+/// `0.5, 1.5, 2.5`, multiples of a large power of two and numbers packed as `x << 32 | y` all fell into one chain,
+/// and filling a set with them took time in the square of its size. This stirs every bit into every other
+/// (the finaliser of MurmurHash3). It is the same on every platform, and nothing Python can see depends on it.
+#[inline]
+fn bucket_hash(mut hash: u64) -> u64 {
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    hash ^ (hash >> 33)
+}
+
+/// Files the entry at `index` of `entries` in the bucket table: the one place a bucket is filled.
+#[inline]
+fn file_entry<E: TableEntry>(indices: &mut HashTable<usize>, entries: &[E], index: usize) {
+    indices.insert_unique(bucket_hash(entries[index].hash()), index, |&i| {
+        bucket_hash(entries[i].hash())
+    });
+}
+
+/// The steps a lookup owes: one for each entry it looked at beyond [`FREE_LOOKED_AT`], and one for each comparison
+/// by `py_eq` beyond the first, which costs far more than a look.
+///
+/// Spreading the keys cannot help where they share a hash outright (a `__hash__` that answers one number) or were
+/// picked to share a bucket. Charging for the work bounds what a step budget lets such a table cost. Where keys are
+/// spread a lookup owes nothing, so ordinary scripts keep the counts they had.
+#[must_use]
+#[derive(Debug)]
+pub(crate) struct Walk {
+    owed: u64,
+}
+
+impl Walk {
+    #[inline]
+    fn past(looked_at: u64) -> Self {
+        Self {
+            owed: looked_at.saturating_sub(FREE_LOOKED_AT),
+        }
+    }
+
+    /// Adds what comparing `compared` entries by `py_eq` owes. Only entries with the very hash looked for are
+    /// compared, so more than one is a collision.
+    #[inline]
+    fn comparing(mut self, compared: usize) -> Self {
+        self.owed += (compared as u64).saturating_sub(1);
+        self
+    }
+
+    /// Charges the steps and tests the step budgets at once.
+    #[inline]
+    pub(crate) fn charge(self, tracker: &ResourceTracker) -> Result<(), ResourceError> {
+        if self.owed == 0 {
+            Ok(())
+        } else {
+            tracker.charge_steps(self.owed)
+        }
+    }
+
+    /// Counts the steps for the tracker's next check to judge, for a lookup that cannot fail.
+    #[inline]
+    pub(crate) fn count(self, tracker: &ResourceTracker) {
+        if self.owed != 0 {
+            tracker.add_steps(self.owed);
+        }
+    }
+}
+
 /// Slot count below which tombstones are left alone.
 ///
 /// Compaction is only worth the reindex once a table is big enough for the
@@ -297,7 +374,8 @@ impl<E: TableEntry> PyHashTable<E> {
     #[inline]
     #[expect(clippy::needless_pass_by_value, reason = "taking the slot spends it")]
     pub(crate) fn remove(&mut self, slot: Slot) -> E {
-        self.tombstone_at(slot.0)
+        // The probe that found the slot has paid for the walk to it.
+        self.tombstone_at(slot.0).0
     }
 
     /// Validates `cursor`'s guards and yields the next live entry.
@@ -355,9 +433,8 @@ impl<E: TableEntry> PyHashTable<E> {
             self.compact();
         }
         let index = self.entries.len();
-        let hash = entry.hash();
         self.entries.push(entry);
-        self.indices.insert_unique(hash, index, |&i| self.entries[i].hash());
+        file_entry(&mut self.indices, &self.entries, index);
     }
 
     /// Preflights the reallocation one [`push`](Self::push) would cause.
@@ -385,13 +462,18 @@ impl<E: TableEntry> PyHashTable<E> {
     ///
     /// The slot must be live; a probe or [`next_live_slot`](Self::next_live_slot)
     /// is how one is reached, and both skip the dead.
-    fn tombstone_at(&mut self, slot: usize) -> E {
+    fn tombstone_at(&mut self, slot: usize) -> (E, Walk) {
         debug_assert!(self.entries[slot].is_live(), "tombstoning a dead slot");
-        let hash = self.entries[slot].hash();
-        if let Ok(bucket) = self.indices.find_entry(hash, |&i| i == slot) {
+        let hash = bucket_hash(self.entries[slot].hash());
+        let mut looked_at = 0;
+        if let Ok(bucket) = self.indices.find_entry(hash, |&i| {
+            looked_at += 1;
+            i == slot
+        }) {
             bucket.remove();
         }
-        mem::replace(&mut self.entries[slot], E::tombstone())
+        let entry = mem::replace(&mut self.entries[slot], E::tombstone());
+        (entry, Walk::past(looked_at))
     }
 
     /// Tombstones and returns the last live entry, if any.
@@ -399,7 +481,7 @@ impl<E: TableEntry> PyHashTable<E> {
     /// The tail in iteration order, which is what `set.pop` and `dict.popitem`
     /// take. Tombstones after it are left where they are; the next `push`
     /// clears them if they have accumulated.
-    pub(crate) fn pop_last(&mut self) -> Option<E> {
+    pub(crate) fn pop_last(&mut self) -> Option<(E, Walk)> {
         let slot = self.entries.iter().rposition(E::is_live)?;
         Some(self.tombstone_at(slot))
     }
@@ -431,8 +513,7 @@ impl<E: TableEntry> PyHashTable<E> {
             if !self.entries[index].is_live() {
                 continue;
             }
-            let hash = self.entries[index].hash();
-            self.indices.insert_unique(hash, index, |&i| self.entries[i].hash());
+            file_entry(&mut self.indices, &self.entries, index);
         }
     }
 
@@ -442,8 +523,9 @@ impl<E: TableEntry> PyHashTable<E> {
     /// A heap-resident table cannot stay borrowed across a guest callback (that
     /// needs `&mut VM`), so a probe with user `__eq__` goes through
     /// [`TableProbe::find_index`] or, for a table the caller owns, [`try_find`](Self::try_find).
-    pub(crate) fn find(&self, hash: u64, matches: impl FnMut(&E) -> bool) -> Option<Slot> {
-        self.position(hash, matches).map(Slot)
+    pub(crate) fn find(&self, hash: u64, matches: impl FnMut(&E) -> bool) -> (Option<Slot>, Walk) {
+        let (found, walk) = self.position(hash, matches);
+        (found.map(Slot), walk)
     }
 
     /// [`find`](Self::find) with a fallible comparison, stopping at the first error.
@@ -455,25 +537,28 @@ impl<E: TableEntry> PyHashTable<E> {
         &self,
         hash: u64,
         mut matches: impl FnMut(&E) -> RunResult<bool>,
-    ) -> RunResult<Option<Slot>> {
+    ) -> RunResult<(Option<Slot>, Walk)> {
         // `HashTable::find` takes a `-> bool` predicate, so the error is parked
         // and later candidates are skipped until the walk ends.
         let mut error = None;
-        let found = self.position(hash, |entry| {
-            error.is_none()
-                && matches(entry).unwrap_or_else(|err| {
+        let mut compared = 0;
+        let (found, walk) = self.position(hash, |entry| {
+            error.is_none() && {
+                compared += 1;
+                matches(entry).unwrap_or_else(|err| {
                     error = Some(err);
                     false
                 })
+            }
         });
         match error {
             Some(err) => Err(err),
-            None => Ok(found.map(Slot)),
+            None => Ok((found.map(Slot), walk.comparing(compared))),
         }
     }
 
     /// The slot of the entry [`find`](Self::find) would return.
-    fn position(&self, hash: u64, mut matches: impl FnMut(&E) -> bool) -> Option<usize> {
+    fn position(&self, hash: u64, mut matches: impl FnMut(&E) -> bool) -> (Option<usize>, Walk) {
         self.probe(hash, |_, entry| entry.hash() == hash && matches(entry))
     }
 
@@ -483,10 +568,16 @@ impl<E: TableEntry> PyHashTable<E> {
     /// Private so no slot number escapes the module: every public lookup wraps
     /// it in an opaque [`Slot`].
     #[inline]
-    fn probe(&self, hash: u64, mut matches: impl FnMut(usize, &E) -> bool) -> Option<usize> {
-        self.indices
-            .find(hash, |&index| matches(index, &self.entries[index]))
-            .copied()
+    fn probe(&self, hash: u64, mut matches: impl FnMut(usize, &E) -> bool) -> (Option<usize>, Walk) {
+        let mut looked_at = 0;
+        let found = self
+            .indices
+            .find(bucket_hash(hash), |&index| {
+                looked_at += 1;
+                matches(index, &self.entries[index])
+            })
+            .copied();
+        (found, Walk::past(looked_at))
     }
 }
 
@@ -619,8 +710,7 @@ where
             // Fresh copies have no tombstones, so appending needs no compaction check.
             let index = copy.entries.len();
             copy.entries.push(cloned);
-            copy.indices
-                .insert_unique(entry.hash(), index, |&i| copy.entries[i].hash());
+            file_entry(&mut copy.indices, &copy.entries, index);
         },
     )?;
     Ok(guard.into_inner())
@@ -668,7 +758,7 @@ impl<'h, S: TableSource<'h>> TableProbe<'h> for S {
             // that may need user code are cloned for the guarded loop below.
             // Once one is deferred, later candidates queue behind it so
             // comparisons keep CPython's probe order.
-            let found = table.probe(hash, |index, entry| {
+            let (found, walk) = table.probe(hash, |index, entry| {
                 if entry.hash() != hash {
                     return false;
                 }
@@ -688,6 +778,8 @@ impl<'h, S: TableSource<'h>> TableProbe<'h> for S {
             // owned, and only the `candidate_indices.is_empty()` condition in
             // the predicate above keeps them empty on the `found` path.
             defer_drop!(candidate_keys, vm);
+            // Before any comparison below: a lookup the budget cannot pay for ends here.
+            walk.comparing(candidate_indices.len()).charge(&vm.heap.tracker)?;
             if let Some(index) = found {
                 return Ok(Some(Slot(index)));
             }
@@ -803,13 +895,15 @@ fn probe_candidates<'h>(
     let mut indices: SmallVec<[usize; 2]> = SmallVec::new();
     let mut keys: SmallVec<[Value; 2]> = SmallVec::new();
     let table = source.table(vm);
-    table.probe(hash, |index, entry| {
+    let (_, walk) = table.probe(hash, |index, entry| {
         if entry.hash() == hash {
             indices.push(index);
             keys.push(entry.probe_key().clone_with_heap(vm.heap));
         }
         false
     });
+    // The caller checks the limits before its next pass.
+    walk.count(&vm.heap.tracker);
     (indices, keys)
 }
 
@@ -1123,7 +1217,7 @@ mod tests {
             }));
         }
         for hash in 1..slots - 1 {
-            let slot = source.find(u64::try_from(hash).unwrap(), |_| true).unwrap();
+            let slot = source.find(u64::try_from(hash).unwrap(), |_| true).0.unwrap();
             source.remove(slot).drop_with(&mut heap);
         }
         let result = copy_in_vm(&source, &mut heap);
@@ -1252,6 +1346,43 @@ mod tests {
         table.drop_with(&mut heap);
     }
 
+    /// Hashes that follow a pattern, as the hashes of ordinary keys do, are spread over the buckets: no lookup, of a
+    /// key that is there or of one that is not, walks far enough to owe a step.
+    #[test]
+    fn patterned_hashes_do_not_share_a_chain() {
+        const COUNT: u64 = 100_000;
+        type Shape = fn(u64) -> u64;
+        let shapes: [(&str, Shape); 5] = [
+            ("integers counting up", |index| index),
+            ("integers shifted far left", |index| index << 40),
+            ("multiples of 65536", |index| index * 65_536),
+            ("pairs packed into one integer", |index| {
+                ((index / 317) << 32) | (index % 317)
+            }),
+            ("floats halfway between integers", |index| {
+                (index as f64 + 0.5).to_bits()
+            }),
+        ];
+        let mut heap = Heap::new(16, ResourceTracker::default());
+        for (name, shape) in shapes {
+            let mut table = PyHashTable::<SetEntry>::default();
+            for index in 0..COUNT {
+                table.push(SetEntry {
+                    value: Value::Int(0),
+                    hash: shape(index),
+                });
+            }
+            // the first half of these is in the table, the second is not
+            for index in 0..2 * COUNT {
+                let hash = shape(index);
+                let (found, walk) = table.find(hash, |_| true);
+                assert_eq!(found.is_some(), index < COUNT, "{name}: {index}");
+                assert_eq!(walk.owed, 0, "{name}: {index}");
+            }
+            table.drop_with(&mut heap);
+        }
+    }
+
     /// Builds a table with spare capacity so tests distinguish compaction from shrinking.
     fn table_with_entries() -> PyHashTable<SetEntry> {
         let mut table = PyHashTable::with_capacity(64);
@@ -1266,7 +1397,7 @@ mod tests {
 
     /// Removes a known entry while releasing its owned member.
     fn remove(table: &mut PyHashTable<SetEntry>, hash: u64, heap: &mut Heap) {
-        let slot = table.find(hash, |_| true).unwrap();
+        let slot = table.find(hash, |_| true).0.unwrap();
         table.remove(slot).drop_with(heap);
     }
 }
