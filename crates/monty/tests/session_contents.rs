@@ -2,7 +2,7 @@
 //! plain values and builds it again in a fresh one.
 
 use monty::{Dump, GlobalContent, MontyRepl, ReplProgress, Session, SessionRef, dump};
-use monty_types::{CompileOptions, MontyObject, NameLookupResult, PrintWriter, ResourceTracker};
+use monty_types::{CompileOptions, MontyObject, MontyUuid, NameLookupResult, PrintWriter, ResourceTracker};
 
 const ROOM: usize = 64 * 1024;
 
@@ -81,6 +81,83 @@ fn value_of(mut repl: MontyRepl, code: &str) -> String {
     repl.feed_run(code, vec![], PrintWriter::Disabled)
         .unwrap_or_else(|error| panic!("{code}: {}", error.summary()))
         .py_repr()
+}
+
+/// An object the host made: class `name` (`class_number` tells its class from another), instance `instance_number`, and what
+/// it carries.
+fn host_object(name: &str, class_number: u8, instance_number: u8, carries: &[(&str, MontyObject)]) -> MontyObject {
+    let class = MontyObject::class_type(name, MontyUuid::from_bytes([class_number; 16]), true, false, []);
+    MontyObject::class_instance(
+        class,
+        MontyUuid::from_bytes([instance_number; 16]),
+        carries
+            .iter()
+            .map(|(attribute, value)| (MontyObject::string(*attribute), value.clone())),
+    )
+}
+
+/// A session that holds the objects the host handed in, under their names.
+fn holding(objects: Vec<(&str, MontyObject)>) -> MontyRepl {
+    let mut repl = plain();
+    let inputs: Vec<_> = objects
+        .into_iter()
+        .map(|(name, object)| (name.to_owned(), object))
+        .collect();
+    repl.feed_run("None", inputs, PrintWriter::Disabled)
+        .expect("the host hands objects in");
+    repl
+}
+
+#[test]
+fn an_object_the_host_made_is_data_given_as_it_was_handed_in() {
+    let who = host_object("Player", 3, 9, &[("key", MontyObject::string("abc")), ("number", MontyObject::int(7))]);
+    let repl = holding(vec![("who", who)]);
+    let GlobalContent::Data(given) = content(&repl, "who") else {
+        panic!("a host object is data: {:?}", content(&repl, "who"));
+    };
+    // (put back by the host in a session of its own, it is the same object)
+    let fresh = holding(vec![("who", given)]);
+    assert_eq!(value_of(fresh, "(type(who).__name__, who.key, who.number)"), "('Player', 'abc', 7)");
+}
+
+#[test]
+fn what_is_put_back_equals_what_was_there_and_nothing_else() {
+    let repl = holding(vec![
+        ("who", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))])),
+        ("same", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))])),
+        ("another", host_object("Player", 3, 8, &[("key", MontyObject::string("abd"))])),
+        ("ship", host_object("Ship", 4, 9, &[("key", MontyObject::string("abc"))])),
+    ]);
+    let again = rebuilt(&repl);
+    assert_eq!(
+        value_of(again, "(who == same, who == another, who == ship, ship == ship)"),
+        "(True, False, False, True)"
+    );
+}
+
+#[test]
+fn data_that_holds_such_an_object_is_data_and_one_object_of_the_scripts_own_is_not() {
+    let repl = session(&["class Mine:
+    pass", "mine = Mine()", "boxed = [mine]"]);
+    assert_eq!(other(&repl, "mine"), "Mine");
+    assert_eq!(other(&repl, "boxed"), "list");
+    let mut repl = holding(vec![("who", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]))]);
+    repl.feed_run("group = [who, {'first': who}, (who, 2)]", vec![], PrintWriter::Disabled)
+        .expect("a script collects them");
+    assert!(matches!(content(&repl, "group"), GlobalContent::Data(_)), "{:?}", content(&repl, "group"));
+    let fresh = rebuilt(&repl);
+    assert_eq!(
+        value_of(fresh, "[group[0].key, group[1]['first'].key, group[2][1], group[0] == who]"),
+        "['abc', 'abc', 2, True]"
+    );
+}
+
+#[test]
+fn an_object_that_a_script_gave_an_attribute_that_is_no_data_is_not_given() {
+    let mut repl = holding(vec![("who", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]))]);
+    repl.feed_run("who.carried = lambda: 1", vec![], PrintWriter::Disabled)
+        .expect("a host object takes an attribute in the interpreter's own copy unless the host forbids it");
+    assert_eq!(other(&repl, "who"), "Player");
 }
 
 #[test]
@@ -375,11 +452,15 @@ fn asking_changes_nothing() {
 }
 
 #[test]
-fn a_host_object_is_neither_data_nor_a_statement() {
+fn a_host_object_is_data_for_the_host_to_keep_or_to_leave_by_its_type() {
+    // (it was `Other("Ship")` until the host asked to be able to keep references to what it hands in)
     let mut repl = plain();
     let class = MontyObject::class_type("Ship", monty_types::MontyUuid::from_bytes([1; 16]), true, false, []);
     let ship = MontyObject::class_instance(class, monty_types::MontyUuid::from_bytes([2; 16]), []);
     repl.feed_run("kept = given", vec![("given".to_owned(), ship)], PrintWriter::Disabled)
         .unwrap();
-    assert_eq!(other(&repl, "kept"), "Ship");
+    let GlobalContent::Data(kept) = content(&repl, "kept") else {
+        panic!("kept is {:?}", content(&repl, "kept"));
+    };
+    assert_eq!(kept.type_name(), "Ship");
 }

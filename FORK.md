@@ -396,6 +396,20 @@ floats: 655 ms in release), and the step budget did not see it. So did objects w
 - Tests: `crates/monty/tests/hash_chains.rs` and `patterned_hashes_do_not_share_a_chain` in `types/hash_table.rs`. At a
   merge, a new caller of `PyHashTable::find`, `try_find` or `pop_last` gets a `Walk` that it must charge.
 
+## Tenth change: an object the host made can be kept (2026-12-06)
+
+`MontyRepl::global_contents` gave `Other("Player")` for a global that holds an object the host handed in (a
+`ClassInstance`), and for a list or dictionary that held one. A host that wants to keep a reference to a thing in its game
+(a player, a ship) across a restart could not. Now such a global is `Data`, the object given as it was handed in: its
+class (name, id, whether it is a dataclass) and the attributes it carries, which are plain data themselves. Put back by
+`feed_with` inputs it is the same object: equal to one made the same way, unequal to any other. The host decides whether
+to keep it: one that does not wants nothing changed, for it only has to leave a `ClassInstance` out as it leaves out any
+other value it does not know.
+
+- Not given: an object of a class the script made (still `Other`), and an object whose attributes are not plain data.
+- The wire formats and the dump are as before.
+- Tests: five new in `tests/session_contents.rs`; the one that said a host object is `Other` now says it is data.
+
 ## Verification status (2026-11-16)
 
 - Windows, after the memory limit: `monty`, `monty-types` and `monty-runtime` 1,497 tests, `monty-proto` (with the

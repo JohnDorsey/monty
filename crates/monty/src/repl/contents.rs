@@ -14,7 +14,7 @@ use crate::{
     heap::HeapData,
     intern::FunctionId,
     parse::CodeRange,
-    types::{Type, sequence::SequenceItems},
+    types::{Type, host_class::host_class_type, sequence::SequenceItems},
     value::Value,
 };
 
@@ -28,8 +28,10 @@ pub struct SessionGlobal {
 /// What a global holds, for a host that wants to build it again in another session.
 #[derive(Debug, PartialEq)]
 pub enum GlobalContent {
-    /// Plain data: `None`, a bool, int, float, str or bytes, or a list, tuple, dict, set or frozenset of plain data.
-    /// A value held in two places is given twice, so the two are no longer one when the data is put back.
+    /// Plain data: `None`, a bool, int, float, str or bytes, or a list, tuple, dict, set or frozenset of plain data, and
+    /// objects the host made (a `ClassInstance` it handed in, with the class and the attributes it carries), which are
+    /// given as they were made. A value held in two places is given twice, so the two are no longer one when the data is
+    /// put back.
     Data(MontyObject),
     /// Text that binds the name again when it is fed to a session: the `def` or `class` statement at the top level of a
     /// snippet that made the function or class held, decorators included, or an `import`. Running it gives what is held
@@ -191,6 +193,22 @@ impl Reading<'_> {
                         pairs.push((self.data(key, depth + 1, room)?, self.data(value, depth + 1, room)?));
                     }
                     MontyObject::dict(pairs)
+                }
+                // an object the host made: given as it was handed in, which is what puts it back as it was
+                HeapData::HostClass(object) => {
+                    let class = host_class_type(&self.repl.heap, object.class_id());
+                    let class = MontyObject::class_type(
+                        class.name(interns),
+                        class.type_id(),
+                        true,
+                        class.is_dataclass(),
+                        [],
+                    );
+                    let mut attributes = Vec::new();
+                    for (name, held) in object.attrs() {
+                        attributes.push((self.data(name, depth + 1, room)?, self.data(held, depth + 1, room)?));
+                    }
+                    MontyObject::class_instance(class, object.instance_id(), attributes)
                 }
                 _ => return Err(NotData::Other),
             },
