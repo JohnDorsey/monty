@@ -110,23 +110,43 @@ fn holding(objects: Vec<(&str, MontyObject)>) -> MontyRepl {
 
 #[test]
 fn an_object_the_host_made_is_data_given_as_it_was_handed_in() {
-    let who = host_object("Player", 3, 9, &[("key", MontyObject::string("abc")), ("number", MontyObject::int(7))]);
+    let who = host_object(
+        "Player",
+        3,
+        9,
+        &[("key", MontyObject::string("abc")), ("number", MontyObject::int(7))],
+    );
     let repl = holding(vec![("who", who)]);
     let GlobalContent::Data(given) = content(&repl, "who") else {
         panic!("a host object is data: {:?}", content(&repl, "who"));
     };
     // (put back by the host in a session of its own, it is the same object)
     let fresh = holding(vec![("who", given)]);
-    assert_eq!(value_of(fresh, "(type(who).__name__, who.key, who.number)"), "('Player', 'abc', 7)");
+    assert_eq!(
+        value_of(fresh, "(type(who).__name__, who.key, who.number)"),
+        "('Player', 'abc', 7)"
+    );
 }
 
 #[test]
 fn what_is_put_back_equals_what_was_there_and_nothing_else() {
     let repl = holding(vec![
-        ("who", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))])),
-        ("same", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))])),
-        ("another", host_object("Player", 3, 8, &[("key", MontyObject::string("abd"))])),
-        ("ship", host_object("Ship", 4, 9, &[("key", MontyObject::string("abc"))])),
+        (
+            "who",
+            host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]),
+        ),
+        (
+            "same",
+            host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]),
+        ),
+        (
+            "another",
+            host_object("Player", 3, 8, &[("key", MontyObject::string("abd"))]),
+        ),
+        (
+            "ship",
+            host_object("Ship", 4, 9, &[("key", MontyObject::string("abc"))]),
+        ),
     ]);
     let again = rebuilt(&repl);
     assert_eq!(
@@ -137,24 +157,41 @@ fn what_is_put_back_equals_what_was_there_and_nothing_else() {
 
 #[test]
 fn data_that_holds_such_an_object_is_data_and_one_object_of_the_scripts_own_is_not() {
-    let repl = session(&["class Mine:
-    pass", "mine = Mine()", "boxed = [mine]"]);
+    let repl = session(&[
+        "class Mine:
+    pass",
+        "mine = Mine()",
+        "boxed = [mine]",
+    ]);
     assert_eq!(other(&repl, "mine"), "Mine");
     assert_eq!(other(&repl, "boxed"), "list");
-    let mut repl = holding(vec![("who", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]))]);
+    let mut repl = holding(vec![(
+        "who",
+        host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]),
+    )]);
     repl.feed_run("group = [who, {'first': who}, (who, 2)]", vec![], PrintWriter::Disabled)
         .expect("a script collects them");
-    assert!(matches!(content(&repl, "group"), GlobalContent::Data(_)), "{:?}", content(&repl, "group"));
+    assert!(
+        matches!(content(&repl, "group"), GlobalContent::Data(_)),
+        "{:?}",
+        content(&repl, "group")
+    );
     let fresh = rebuilt(&repl);
     assert_eq!(
-        value_of(fresh, "[group[0].key, group[1]['first'].key, group[2][1], group[0] == who]"),
+        value_of(
+            fresh,
+            "[group[0].key, group[1]['first'].key, group[2][1], group[0] == who]"
+        ),
         "['abc', 'abc', 2, True]"
     );
 }
 
 #[test]
 fn an_object_that_a_script_gave_an_attribute_that_is_no_data_is_not_given() {
-    let mut repl = holding(vec![("who", host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]))]);
+    let mut repl = holding(vec![(
+        "who",
+        host_object("Player", 3, 9, &[("key", MontyObject::string("abc"))]),
+    )]);
     repl.feed_run("who.carried = lambda: 1", vec![], PrintWriter::Disabled)
         .expect("a host object takes an attribute in the interpreter's own copy unless the host forbids it");
     assert_eq!(other(&repl, "who"), "Player");

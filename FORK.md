@@ -410,6 +410,17 @@ other value it does not know.
 - The wire formats and the dump are as before.
 - Tests: five new in `tests/session_contents.rs`; the one that said a host object is `Other` now says it is data.
 
+## Eleventh change: a host can turn runtime compilation off (2026-12-07)
+
+`MontyRepl::set_runtime_compilation(false)` (on by default, so upstream's behaviour is the default) makes `eval()`,
+`exec()`, evaluated annotation strings and imports of files raise `RuntimeError` in the snippets fed from then on. For a
+host that runs a snippet with more power than whoever gives it its arguments has (a function its owner shares with their
+own rights): rebinding the names `eval` and `exec` in the script would not do, since a `del` brings the builtins back.
+The check is in `compile_snippet`, which every way of compiling while code runs goes through; at a merge, a new way that
+does not would escape it. It is the host's setting, not part of a dump.
+
+- Tests: `crates/monty/tests/runtime_compilation.rs`.
+
 ## Verification status (2026-11-16)
 
 - Windows, after the memory limit: `monty`, `monty-types` and `monty-runtime` 1,497 tests, `monty-proto` (with the

@@ -34,7 +34,7 @@ use crate::{
     name_map::NameMap,
     object_bridge::{MontyGraphExt, MontyObjectExt},
     parse::{check_source_length, source_nesting_exception},
-    run::{CompileOptions, DEFAULT_CWD, Executor, Program, ReplSession, SessionTables},
+    run::{CompileOptions, DEFAULT_CWD, Executor, Program, ReplSession, RuntimeCompilation, SessionTables},
     run_progress::{
         ConvertedExit, ExtFunctionResult, LookupAnswer, LookupScope, NameLookupResult, convert_frame_exit,
         resume_lookup, resume_with_result,
@@ -110,6 +110,9 @@ pub struct MontyRepl {
     /// See [`set_inline_host`](Self::set_inline_host). The host's, not session state: never part of a dump.
     #[serde(skip)]
     inline_host: Option<InlineHostHandle>,
+    /// See [`set_runtime_compilation`](Self::set_runtime_compilation). The host's, not session state: never part of a dump.
+    #[serde(skip)]
+    runtime_compilation: RuntimeCompilation,
     /// Persistent heap across snippets.
     heap: Heap,
     /// Persistent global variable values across snippets.
@@ -150,6 +153,7 @@ impl MontyRepl {
             modules: ModuleCache::default(),
             future_annotations: false,
             inline_host: None,
+            runtime_compilation: RuntimeCompilation::Allowed,
             heap,
             globals: Vec::new(),
         }
@@ -204,6 +208,18 @@ impl MontyRepl {
     /// A snippet already suspended keeps the one it was fed with; a loaded dump has none.
     pub fn set_inline_host(&mut self, host: Option<Arc<dyn InlineHost>>) {
         self.inline_host = host.map(InlineHostHandle);
+    }
+
+    /// Says whether the snippets fed from now on may compile code while they run: `eval()`, `exec()`, annotation strings
+    /// that are evaluated and imports of files. `true`, the default, is CPython's behaviour. With `false` each of them
+    /// raises `RuntimeError`, so that a text the code is handed can never become code: for a host that runs a snippet with
+    /// more power than whoever gives it its arguments has. What was compiled before is called as ever.
+    pub fn set_runtime_compilation(&mut self, allowed: bool) {
+        self.runtime_compilation = if allowed {
+            RuntimeCompilation::Allowed
+        } else {
+            RuntimeCompilation::Refused
+        };
     }
 
     /// Selects write/append-only file I/O for a host without positional writes.
@@ -332,6 +348,7 @@ impl MontyRepl {
             future_annotations: this.future_annotations,
             binds_last_value: this.binds_last_value,
             inline_host: this.inline_host.as_ref(),
+            runtime_compilation: this.runtime_compilation,
         };
         let mut executor = match Executor::new_repl_snippet(
             code,
@@ -445,6 +462,7 @@ impl MontyRepl {
             future_annotations: self.future_annotations,
             binds_last_value: self.binds_last_value,
             inline_host: self.inline_host.as_ref(),
+            runtime_compilation: self.runtime_compilation,
         };
         let mut executor = Executor::new_repl_snippet(
             code,
@@ -567,6 +585,7 @@ impl MontyRepl {
                 // a call by the host is no line of the session's
                 binds_last_value: false,
                 inline_host: self.inline_host.as_ref(),
+                runtime_compilation: self.runtime_compilation,
             },
         )?;
         self.sources.insert(input_script_name, executor.program.code.clone());

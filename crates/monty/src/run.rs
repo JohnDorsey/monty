@@ -290,6 +290,9 @@ pub(crate) struct Program {
     /// Who answers where the interpreter cannot suspend; see [`MontyRepl::set_inline_host`](crate::MontyRepl::set_inline_host).
     #[serde(skip)]
     pub(crate) inline_host: Option<InlineHostHandle>,
+    /// Whether nothing is compiled while the code runs; see [`MontyRepl::set_runtime_compilation`](crate::MontyRepl::set_runtime_compilation).
+    #[serde(skip)]
+    pub(crate) runtime_compilation: RuntimeCompilation,
 }
 
 /// Per-run environment handed to a fresh VM: the sandbox working directory,
@@ -317,6 +320,8 @@ pub(crate) struct VmEnv<'h> {
     pub(crate) last_value_slot: Option<NamespaceId>,
     /// Who answers where the interpreter cannot suspend.
     pub(crate) inline_host: Option<InlineHostHandle>,
+    /// Whether `eval()`, `exec()` and the like are turned off.
+    pub(crate) runtime_compilation: RuntimeCompilation,
 }
 
 impl VmEnv<'_> {
@@ -351,6 +356,7 @@ impl Default for VmEnv<'static> {
             legacy_binary_writes: false,
             last_value_slot: None,
             inline_host: None,
+            runtime_compilation: RuntimeCompilation::Allowed,
         }
     }
 }
@@ -360,6 +366,15 @@ static DEFAULT_OS_POLICY: LazyLock<OsPolicy> = LazyLock::new(OsPolicy::default);
 
 /// The sandbox working directory used until a host sets one.
 pub(crate) const DEFAULT_CWD: &str = "/";
+
+/// Whether code may be compiled while code runs: `eval()`, `exec()` and the like (see
+/// [`MontyRepl::set_runtime_compilation`](crate::MontyRepl::set_runtime_compilation)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum RuntimeCompilation {
+    #[default]
+    Allowed,
+    Refused,
+}
 
 /// Session identity a REPL snippet executor inherits: the user-facing script
 /// name and the working directory the snippet starts in. Both are shared
@@ -380,6 +395,8 @@ pub(crate) struct ReplSession<'a> {
     pub(crate) binds_last_value: bool,
     /// Who answers where the interpreter cannot suspend.
     pub(crate) inline_host: Option<&'a InlineHostHandle>,
+    /// Whether nothing is compiled while the snippet runs.
+    pub(crate) runtime_compilation: RuntimeCompilation,
 }
 
 impl Executor {
@@ -422,6 +439,7 @@ impl Executor {
                 cwd: Arc::from(DEFAULT_CWD),
                 last_value_slot: None,
                 inline_host: None,
+                runtime_compilation: RuntimeCompilation::Allowed,
             },
             heap_capacity: namespace_size,
         })
@@ -490,6 +508,7 @@ impl Executor {
                 cwd: Arc::clone(session.cwd),
                 last_value_slot,
                 inline_host: session.inline_host.cloned(),
+                runtime_compilation: session.runtime_compilation,
             },
             heap_capacity: 0,
         })
@@ -575,6 +594,7 @@ impl Executor {
                 cwd: Arc::clone(session.cwd),
                 last_value_slot: None,
                 inline_host: session.inline_host.cloned(),
+                runtime_compilation: session.runtime_compilation,
             },
             heap_capacity: 0,
         })
@@ -746,6 +766,7 @@ impl Program {
             legacy_binary_writes: self.legacy_binary_writes,
             last_value_slot: self.last_value_slot,
             inline_host: self.inline_host.clone(),
+            runtime_compilation: self.runtime_compilation,
         }
     }
 
@@ -764,6 +785,7 @@ impl Program {
             cwd: Arc::from(DEFAULT_CWD),
             last_value_slot: None,
             inline_host: None,
+            runtime_compilation: RuntimeCompilation::Allowed,
         }
     }
 

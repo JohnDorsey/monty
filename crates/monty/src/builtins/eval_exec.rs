@@ -23,6 +23,7 @@ use crate::{
         reject_leading_bom,
     },
     prepare::{SnippetNames, prepare_snippet},
+    run::RuntimeCompilation,
     types::{Type, py_trait::PyTrait},
     value::Value,
 };
@@ -274,6 +275,14 @@ fn compile_snippet<'h>(
     names: SnippetNames,
     vm: &mut VM<'h>,
 ) -> RunResult<(FunctionId, CompileInterns<'h>)> {
+    // every way of turning a text into code while code runs comes through here
+    if vm.env.runtime_compilation == RuntimeCompilation::Refused {
+        return Err(SimpleException::new_msg(
+            ExcType::RuntimeError,
+            "compiling code while it runs is turned off here (eval, exec and the like)",
+        )
+        .into());
+    }
     let mut overlay = CompileInterns::new(vm.interns);
     let filename_id = match kind {
         SnippetSource::File { path } => overlay.add_file_source(Arc::from(path), Arc::clone(source)),

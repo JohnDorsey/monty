@@ -197,13 +197,8 @@ impl Reading<'_> {
                 // an object the host made: given as it was handed in, which is what puts it back as it was
                 HeapData::HostClass(object) => {
                     let class = host_class_type(&self.repl.heap, object.class_id());
-                    let class = MontyObject::class_type(
-                        class.name(interns),
-                        class.type_id(),
-                        true,
-                        class.is_dataclass(),
-                        [],
-                    );
+                    let class =
+                        MontyObject::class_type(class.name(interns), class.type_id(), true, class.is_dataclass(), []);
                     let mut attributes = Vec::new();
                     for (name, held) in object.attrs() {
                         attributes.push((self.data(name, depth + 1, room)?, self.data(held, depth + 1, room)?));
